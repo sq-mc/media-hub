@@ -3430,7 +3430,10 @@ footer {
       return response.json();
     }).then(function (result) {
       if (!result || result.ok !== true) {
-        throw new Error(result && result.error ? result.error : 'Permintaan gagal diproses.');
+        var message = result && result.error ? result.error : 'Permintaan gagal diproses.';
+        // Token yang sudah mati dihapus agar memuat ulang halaman kembali ke halaman masuk.
+        if (/sesi|login kembali/i.test(message)) root.sessionStorage.removeItem(TOKEN_KEY);
+        throw new Error(message);
       }
       return result.value;
     });
@@ -4539,7 +4542,9 @@ logoutButton.addEventListener('click', function () {
           deleteButton.type = 'button';
           deleteButton.className = 'request-delete-button';
           deleteButton.textContent = 'Hapus';
-          actions.append(editButton, deleteButton);
+          // Server hanya mengizinkan edit/hapus saat status masih Baru.
+          const canChangeRequest = String(request.status || '').trim() === 'Baru';
+          if (canChangeRequest) actions.append(editButton, deleteButton);
 
           const editForm = document.createElement('form');
           editForm.className = 'request-edit-form';
@@ -4599,7 +4604,7 @@ logoutButton.addEventListener('click', function () {
           cancelButton.textContent = 'Batal';
           editActions.append(saveButton, cancelButton);
           editForm.appendChild(editActions);
-          requestHistory.appendChild(editForm);
+          if (canChangeRequest) requestHistory.appendChild(editForm);
 
           editButton.addEventListener('click', function () {
             editForm.hidden = !editForm.hidden;
@@ -4916,20 +4921,20 @@ function getAttachmentTypeLabel(attachment) {
 function getAttachmentPreviewUrl(requestId, attachment, fullSize) {
   if (!attachment.fileId || !isAppsScriptBridgeAvailable()) return Promise.resolve('');
   const cacheKey = attachment.fileId + (fullSize ? ':full' : ':thumb');
-  if (attachmentPreviewCache.has(cacheKey)) return Promise.resolve(attachmentPreviewCache.get(cacheKey));
-  return new Promise(function (resolve) {
+  // Simpan Promise, bukan hasil, agar permintaan yang sedang berjalan tidak diulang.
+  if (attachmentPreviewCache.has(cacheKey)) return attachmentPreviewCache.get(cacheKey);
+  const pending = new Promise(function (resolve) {
     google.script.run
       .withSuccessHandler(function (result) {
-        const previewUrl = result && result.success === true ? String(result.previewUrl || '') : '';
-        attachmentPreviewCache.set(cacheKey, previewUrl);
-        resolve(previewUrl);
+        resolve(result && result.success === true ? String(result.previewUrl || '') : '');
       })
       .withFailureHandler(function () {
-        attachmentPreviewCache.set(cacheKey, '');
         resolve('');
       })
       .getRequestAttachmentPreview(window.SQ_SESSION_TOKEN, requestId, attachment.fileId, Boolean(fullSize));
   });
+  attachmentPreviewCache.set(cacheKey, pending);
+  return pending;
 }
 
 function openAttachmentPreview(requestId, attachment) {
@@ -4955,6 +4960,30 @@ function openAttachmentPreview(requestId, attachment) {
   });
 }
 
+// Thumbnail baru diminta saat kartunya mendekati layar, agar daftar panjang
+// tidak memicu puluhan panggilan server sekaligus.
+const attachmentVisibilityCallbacks = new WeakMap();
+const attachmentVisibilityObserver = 'IntersectionObserver' in window
+  ? new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (!entry.isIntersecting) return;
+      attachmentVisibilityObserver.unobserve(entry.target);
+      const callback = attachmentVisibilityCallbacks.get(entry.target);
+      attachmentVisibilityCallbacks.delete(entry.target);
+      if (callback) callback();
+    });
+  }, { rootMargin: '200px' })
+  : null;
+
+function whenAttachmentVisible(element, callback) {
+  if (!attachmentVisibilityObserver) {
+    callback();
+    return;
+  }
+  attachmentVisibilityCallbacks.set(element, callback);
+  attachmentVisibilityObserver.observe(element);
+}
+
 function renderAttachmentItem(attachment, requestId) {
   const item = document.createElement('article');
   item.className = 'attachment-item';
@@ -4976,11 +5005,13 @@ function renderAttachmentItem(attachment, requestId) {
     preview.addEventListener('click', function () {
       openAttachmentPreview(requestId, attachment);
     });
-    getAttachmentPreviewUrl(requestId, attachment, false).then(function (previewUrl) {
-      if (!previewUrl) return;
-      previewImage.src = previewUrl;
-      previewImage.hidden = false;
-      typeLabel.hidden = true;
+    whenAttachmentVisible(preview, function () {
+      getAttachmentPreviewUrl(requestId, attachment, false).then(function (previewUrl) {
+        if (!previewUrl) return;
+        previewImage.src = previewUrl;
+        previewImage.hidden = false;
+        typeLabel.hidden = true;
+      });
     });
   } else {
     preview.disabled = true;
