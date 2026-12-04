@@ -3413,6 +3413,8 @@ footer {
   var APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzOMrwT-0VqcR2eSFjhgF-Q4F2SliO4Zve9Dn0c0mRRlEWuV_lB-7I57vl2SVyQL_aG/exec';
   var LOGIN_URL = 'https://sabilulquran.or.id/sq-media-auth/index.php';
   var TOKEN_KEY = 'sq_media_session';
+  var OPEN_REQUEST_KEY = 'sq_open_request';
+  var REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 
   function callServer(fn, args) {
     // text/plain menjaga permintaan tetap "simple request" sehingga tidak perlu preflight CORS.
@@ -3494,12 +3496,33 @@ footer {
     form.submit();
   }
 
+  // Tautan WA (?pengajuan=CR-...) disimpan dulu karena login PHP kembali ke URL utama tanpa query.
+  function rememberLinkedRequest() {
+    var search = root.location.search || '';
+    var match = /[?&]pengajuan=([^&#]*)/.exec(search);
+    if (!match) return;
+    var requestId = '';
+    try { requestId = decodeURIComponent(match[1]).trim(); } catch (error) { requestId = ''; }
+    if (REQUEST_ID_PATTERN.test(requestId)) root.sessionStorage.setItem(OPEN_REQUEST_KEY, requestId);
+    var rest = search.replace(/^\?/, '').split('&').filter(function (part) {
+      return part && part.indexOf('pengajuan=') !== 0;
+    }).join('&');
+    root.history.replaceState(null, '', root.location.pathname + (rest ? '?' + rest : '') + root.location.hash);
+  }
+
+  function takeLinkedRequest() {
+    var requestId = root.sessionStorage.getItem(OPEN_REQUEST_KEY);
+    root.sessionStorage.removeItem(OPEN_REQUEST_KEY);
+    return requestId && REQUEST_ID_PATTERN.test(requestId) ? requestId : '';
+  }
+
   // Tiket dikirim lewat fragmen URL (#ticket=...) agar tidak sampai ke server mana pun.
   function boot(startApp) {
     var match = /(?:^#|&)ticket=([a-f0-9]{64})(?:&|$)/.exec(root.location.hash || '');
     if (match) {
       root.history.replaceState(null, '', root.location.pathname + root.location.search);
     }
+    rememberLinkedRequest();
     var storedToken = root.sessionStorage.getItem(TOKEN_KEY);
     if (!match && !storedToken) {
       root.location.replace(LOGIN_URL);
@@ -3527,7 +3550,9 @@ footer {
   }
 
   root.google = { script: { run: createRunner(null, null) } };
-  root.SQ_BRIDGE = { boot: boot, callServer: callServer, TOKEN_KEY: TOKEN_KEY };
+  root.SQ_BRIDGE = {
+    boot: boot, callServer: callServer, takeLinkedRequest: takeLinkedRequest, TOKEN_KEY: TOKEN_KEY
+  };
 })(window);
 
 </script>
@@ -6006,6 +6031,27 @@ function sortAdminRequests(requests) {
   window.setInterval(function () {
     if (!document.hidden) loadNotifications();
   }, 60000);
+
+  // Tautan WA membuka pengajuan tertentu; daftar admin didahulukan bila kartunya ada.
+  function openLinkedRequest(requestId, attempts) {
+    const findCard = function (selector) {
+      return Array.from(document.querySelectorAll(selector)).some(function (item) {
+        return item.dataset.requestId === requestId;
+      });
+    };
+    if (findCard('.admin-request-card')) {
+      setActiveTab('adminPanel');
+      highlightNotificationRequest(requestId, true, 0);
+    } else if (findCard('.request-card')) {
+      setActiveTab('myRequestsPanel');
+      highlightNotificationRequest(requestId, false, 0);
+    } else if (attempts > 0) {
+      window.setTimeout(function () { openLinkedRequest(requestId, attempts - 1); }, 250);
+    }
+  }
+  const linkedRequestId = window.SQ_BRIDGE && window.SQ_BRIDGE.takeLinkedRequest
+    ? window.SQ_BRIDGE.takeLinkedRequest() : '';
+  if (linkedRequestId) openLinkedRequest(linkedRequestId, 60);
 
 };
 window.SQ_BRIDGE.boot(window.SQ_START_APP);
