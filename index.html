@@ -2312,6 +2312,113 @@ footer {
   overflow-wrap: anywhere;
 }
 
+/* Hasil Desain */
+.design-results-message {
+  margin: 0 0 14px;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.design-results-list {
+  display: grid;
+  gap: 14px;
+}
+
+.design-result-card {
+  min-width: 0;
+  padding: 17px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper-raised);
+}
+
+.design-result-card h3 {
+  margin: 0 0 4px;
+  color: var(--color-heading);
+  font-family: var(--font-ui-subheading);
+  font-size: 18px;
+  font-weight: 700;
+  text-wrap: balance;
+}
+
+.design-result-meta {
+  margin: 0 0 14px;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.design-file-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 12px;
+}
+
+.design-file {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+  background: var(--color-paper);
+}
+
+.design-file-preview {
+  display: grid;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  place-items: center;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--color-rule);
+  border-radius: 6px;
+  background: var(--color-neutral-soft);
+  color: var(--color-neutral-strong);
+  cursor: zoom-in;
+}
+
+.design-file-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.design-file-preview:disabled {
+  cursor: default;
+}
+
+.design-file figcaption {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.design-file-name {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.design-download-button {
+  width: 100%;
+  min-height: 44px;
+}
+
+.design-file-status {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+}
+
+.design-file-status:empty {
+  display: none;
+}
+
 .attachment-links {
   display: flex;
   flex-wrap: wrap;
@@ -3023,6 +3130,12 @@ footer {
           <span>Pengajuan Saya</span>
         </button>
 
+        <button type="button" class="app-tab"
+          data-tab="designResultsPanel" data-title="Hasil Desain">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"></rect><circle cx="9" cy="10" r="1.75"></circle><path d="m4.5 17.5 5-5 3.5 3.5 2.5-2.5 4 4"></path></svg>
+          <span>Hasil Desain</span>
+        </button>
+
         <button type="button" class="app-tab" id="adminTab"
           data-tab="adminPanel" data-title="Kelola Pengajuan" hidden>
           <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 19 6v5.5c0 4.4-2.8 7.3-7 9-4.2-1.7-7-4.6-7-9V6l7-2.5Z"></path><path d="m9 12 2 2 4-4"></path></svg>
@@ -3300,6 +3413,27 @@ footer {
           </div>
 
           <div id="requestsList"></div>
+        </section>
+
+        <section
+          id="designResultsPanel"
+          class="my-requests tab-panel"
+          hidden
+        >
+          <div class="requests-heading">
+            <h2 class="visually-hidden">Hasil Desain</h2>
+            <p>
+              Desain final dari pengajuan yang sudah selesai. Pratinjau atau
+              unduh langsung tanpa membuka Google Drive.
+            </p>
+          </div>
+
+          <p id="designResultsMessage" class="design-results-message"
+            role="status" aria-live="polite">
+            Hasil desain sedang disiapkan.
+          </p>
+
+          <div id="designResultsList" class="design-results-list"></div>
         </section>
 
         <section
@@ -4303,6 +4437,7 @@ logoutButton.addEventListener('click', function () {
         const requests = result.requests;
         myRequestsData = requests;
         myRequestsLoaded = true;
+        renderDesignResults(requests);
         if (!adminRequestsLoaded) {
           renderDashboardOverview(requests, 'Pengajuan saya');
         }
@@ -4704,6 +4839,10 @@ logoutButton.addEventListener('click', function () {
           error && error.message
             ? 'Gagal memuat pengajuan: ' + error.message
             : 'Terjadi kesalahan saat memuat pengajuan.';
+        const designResultsMessage = document.getElementById('designResultsMessage');
+        if (designResultsMessage) {
+          designResultsMessage.textContent = 'Hasil desain belum dapat dimuat. Silakan muat ulang halaman.';
+        }
         if (!adminRequestsLoaded) {
           setDashboardLoadError('Pengajuan terbaru belum dapat dimuat.', error);
         }
@@ -5007,6 +5146,119 @@ function whenAttachmentVisible(element, callback) {
   }
   attachmentVisibilityCallbacks.set(element, callback);
   attachmentVisibilityObserver.observe(element);
+}
+
+// Hasil Desain: hanya pengajuan Selesai dengan file final (setelah revisi terakhir) dari server.
+function renderDesignResults(requests) {
+  const list = document.getElementById('designResultsList');
+  const message = document.getElementById('designResultsMessage');
+  if (!list || !message) return;
+  const completed = (requests || []).filter(function (request) {
+    return Array.isArray(request.finalDesigns) && request.finalDesigns.length > 0;
+  });
+  list.replaceChildren();
+  message.textContent = completed.length
+    ? completed.length + ' pengajuan selesai dengan desain final.'
+    : 'Belum ada hasil desain. Desain final akan muncul di sini setelah pengajuan selesai.';
+
+  completed.forEach(function (request) {
+    const card = document.createElement('article');
+    card.className = 'design-result-card';
+    const title = document.createElement('h3');
+    title.textContent = request.title || 'Tanpa judul';
+    const meta = document.createElement('p');
+    meta.className = 'design-result-meta';
+    meta.textContent = (request.requestId || '') +
+      (request.completedAt ? ' · Selesai ' + formatDashboardDate(request.completedAt) : '');
+    const grid = document.createElement('div');
+    grid.className = 'design-file-grid';
+    request.finalDesigns.forEach(function (design) {
+      grid.appendChild(renderDesignFile(design, request.requestId));
+    });
+    card.append(title, meta, grid);
+    list.appendChild(card);
+  });
+}
+
+function renderDesignFile(design, requestId) {
+  const item = document.createElement('figure');
+  item.className = 'design-file';
+  const preview = document.createElement('button');
+  preview.type = 'button';
+  preview.className = 'design-file-preview';
+  preview.setAttribute('aria-label', 'Pratinjau ' + (design.name || 'desain'));
+  const image = document.createElement('img');
+  image.alt = '';
+  image.hidden = true;
+  const typeLabel = document.createElement('span');
+  typeLabel.className = 'attachment-type-label';
+  typeLabel.textContent = getAttachmentTypeLabel(design);
+  preview.append(image, typeLabel);
+  const mimeType = String(design.mimeType || '').toLowerCase();
+  if (/^image\/(jpeg|png|webp|gif)$/.test(mimeType) || mimeType === 'application/pdf') {
+    preview.addEventListener('click', function () { openAttachmentPreview(requestId, design); });
+    whenAttachmentVisible(preview, function () {
+      getAttachmentPreviewUrl(requestId, design, false).then(function (previewUrl) {
+        if (!previewUrl) return;
+        image.src = previewUrl;
+        image.hidden = false;
+        typeLabel.hidden = true;
+      });
+    });
+  } else {
+    preview.disabled = true;
+  }
+
+  const caption = document.createElement('figcaption');
+  const name = document.createElement('p');
+  name.className = 'design-file-name';
+  name.textContent = design.name || 'Desain';
+  const download = document.createElement('button');
+  download.type = 'button';
+  download.className = 'refresh-button design-download-button';
+  download.textContent = 'Unduh';
+  download.setAttribute('aria-label', 'Unduh ' + (design.name || 'desain'));
+  const status = document.createElement('p');
+  status.className = 'design-file-status';
+  status.setAttribute('role', 'status');
+  download.addEventListener('click', function () {
+    downloadDesignFile(requestId, design, download, status);
+  });
+  caption.append(name, download, status);
+  item.append(preview, caption);
+  return item;
+}
+
+function downloadDesignFile(requestId, design, button, status) {
+  button.disabled = true;
+  button.textContent = 'Mengunduh…';
+  status.textContent = '';
+  google.script.run
+    .withSuccessHandler(function (result) {
+      button.disabled = false;
+      button.textContent = 'Unduh';
+      if (!result || result.success !== true || typeof result.base64 !== 'string') {
+        status.textContent = 'File tidak dapat diunduh. Silakan coba lagi.';
+        return;
+      }
+      const binary = window.atob(result.base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+      const url = URL.createObjectURL(new Blob([bytes], { type: result.mimeType || 'application/octet-stream' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = result.name || design.name || 'desain';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+    })
+    .withFailureHandler(function (error) {
+      button.disabled = false;
+      button.textContent = 'Unduh';
+      status.textContent = error && error.message ? error.message : 'File tidak dapat diunduh. Silakan coba lagi.';
+    })
+    .downloadRequestAttachment(window.SQ_SESSION_TOKEN, requestId, design.fileId);
 }
 
 function renderAttachmentItem(attachment, requestId) {
